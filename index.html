@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+檔案名稱：index.html
+專案名稱：就學貸款 PDF 線上預檢與送件系統（方案 A - GitHub Pages 靜態前端）
+說明：
+  1. 僅開放南臺科技大學 @stust.edu.tw Google 帳號登入。
+  2. 學生於瀏覽器本地以 PDF.js 瞬間完成解密、防偽浮水印/核章與七大規則預檢（零大檔無效傳輸）。
+  3. 預檢未通過時：當場紅字詳列原因，僅回報 ~1 KB 純文字失敗摘要至 Google Sheets 供追蹤。
+  4. 七大規則全數通過後：始開放「確認正式送出」，向 GAS 領票後一次直傳 NAS 複驗，
+     通過僅原子歸檔「臺銀對保單」並單次寫回 Google Sheets 4 個分頁。
+================================================================================
+-->
+<html lang="zh-TW">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>就學貸款 PDF 線上預檢與送件系統 | 南臺科技大學學務處課外活動組</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- Google Identity Services (GIS) 網域登入 SDK -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div class="container">
+    <!-- ==================== 頁頭 ==================== -->
+    <header class="header">
+      <div class="brand-badge">南臺科技大學 學務處課外活動組</div>
+      <h1>就學貸款 PDF 線上預檢與送件系統</h1>
+      <p class="subtitle">本機即時檢查七大規則・限 <code>@stust.edu.tw</code> 帳號登入・通過後僅歸檔臺銀對保單</p>
+    </header>
+
+    <!-- ==================== 系統關閉提示畫面 ==================== -->
+    <section id="systemClosedSection" class="card closed-card" style="display: none;">
+      <div class="closed-icon" aria-hidden="true">🕒</div>
+      <h2>系統目前未開放</h2>
+      <p id="closedPeriodLabel" class="closed-period" style="display: none;"></p>
+      <div id="closedMessageBox" class="closed-message-box">目前非就學貸款線上送件開放期間，如有疑問請洽學務處課外活動組（L101 辦公室）。</div>
+      <div class="actions-center">
+        <button type="button" id="recheckSystemBtn" class="btn btn-secondary"
+          onclick="checkSystemSwitchStatus()">重新檢查開放狀態</button>
+      </div>
+    </section>
+
+    <!-- ==================== 未登入畫面 ==================== -->
+    <section id="loginSection" class="card login-card">
+      <h2>🔐 請先登入南臺 Google 帳號</h2>
+      <p id="openPeriodBanner" class="open-period-banner" style="display: none;"></p>
+      <p class="login-desc">
+        請使用 <strong>@stust.edu.tw</strong> 學校帳號登入。本系統會先在<strong>您的瀏覽器本機</strong>檢查 3 份 PDF
+        是否符合七大審查規則，確認完全無誤後才會上傳，大幅縮短等待時間。
+      </p>
+      <div id="googleBtnContainer" class="google-btn-wrap"></div>
+      <p class="login-hint">※ 舊版 Google 表單仍保留作為備援管道；如網頁遇異常可依學校公告改用備援表單。</p>
+      <div id="loginErrorBox" class="alert alert-danger" style="display: none;"></div>
+    </section>
+
+    <!-- ==================== 已登入主畫面 ==================== -->
+    <main id="appSection" style="display: none;">
+      <!-- 使用者與學期工具列 -->
+      <div class="card user-bar">
+        <div class="user-info">
+          <span class="term-badge" id="semesterBadge">學期載入中...</span>
+          <span class="user-email" id="userEmailLabel">-</span>
+        </div>
+        <button type="button" class="btn btn-outline" onclick="signOut()">登出帳號</button>
+      </div>
+
+      <!-- 本學期最新審查狀態看板 -->
+      <section class="card status-card">
+        <div class="status-header">
+          <div>
+            <h2>本學期審查紀錄</h2>
+            <p class="muted-text" id="lastReviewMeta">尚無本學期送件紀錄</p>
+          </div>
+          <span id="statusBadge" class="status-badge unsubmitted">尚未送件</span>
+        </div>
+        <div id="lockedBanner" class="alert alert-success" style="display: none;">
+          🔒 <strong>本學期就學貸款資料已審查通過並鎖定</strong>：各項文件核對無誤，後續如有問題會發 E-Mail 通知，請勿重複繳交紙本或重複上傳。
+        </div>
+        <div id="latestResultBox" class="result-summary-box" style="display: none;"></div>
+      </section>
+
+      <!-- 步驟 1：基本資料填報 -->
+      <section class="card">
+        <div class="section-title-row">
+          <h2>步驟一：確認基本資料</h2>
+          <span class="hint-tag">學號由登入帳號自動帶入</span>
+        </div>
+        <form id="loanForm" onsubmit="return false;">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="educationSystem">學制 <span class="req">*</span></label>
+              <select id="educationSystem" required>
+                <option value="">請選擇學制</option>
+                <option value="日間部">日間部</option>
+                <option value="進修部">進修部</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="studentClass">班級 <span class="req">*</span></label>
+              <input type="text" id="studentClass" maxlength="40" placeholder="例：四技財金延修" required>
+            </div>
+            <div class="form-group">
+              <label for="studentId">學號 <span class="req">*</span></label>
+              <input type="text" id="studentId" readonly class="readonly-input" required>
+            </div>
+            <div class="form-group">
+              <label for="studentName">姓名 <span class="req">*</span></label>
+              <input type="text" id="studentName" maxlength="20" placeholder="請輸入真實中文姓名" required>
+            </div>
+            <div class="form-group">
+              <label for="idCard">身分證號 <span class="req">*</span></label>
+              <div class="password-input-wrap">
+                <input type="password" id="idCard" maxlength="10" placeholder="例：A123456789" required
+                  autocomplete="off">
+                <button type="button" class="btn-toggle-eye" onclick="toggleIdCardVisibility()"
+                  aria-label="切換顯示身分證號">顯示</button>
+              </div>
+              <small class="field-hint">解密臺銀對保單及身分核對，請注意不要填錯。</small>
+            </div>
+            <div class="form-group">
+              <label for="phone">行動電話 <span class="req">*</span></label>
+              <input type="tel" id="phone" maxlength="15" placeholder="例：0912345678" required>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- 步驟 2：選取 3 份 PDF 並執行本機即時預檢 -->
+      <section class="card">
+        <div class="section-title-row">
+          <h2>步驟二：選取 3 份 PDF 檔案並執行本機預檢</h2>
+          <span class="hint-tag">單檔上限 10 MB</span>
+        </div>
+
+        <div class="file-grid">
+          <div class="file-card">
+            <label for="bankPdfInput">1. 臺銀就學貸款撥款通知書（對保單） <span class="req">*</span></label>
+            <input type="file" id="bankPdfInput" accept=".pdf,application/pdf" onchange="onPdfSelectionChanged()">
+            <small id="bankFileMeta" class="field-hint">尚未選取檔案</small>
+          </div>
+          <div class="file-card">
+            <label for="confirmPdfInput">2. 學校就貸已登錄確認單 <span class="req">*</span></label>
+            <input type="file" id="confirmPdfInput" accept=".pdf,application/pdf" onchange="onPdfSelectionChanged()">
+            <small id="confirmFileMeta" class="field-hint">尚未選取檔案</small>
+          </div>
+          <div class="file-card">
+            <label for="maxLoanPdfInput">3. 可貸金額明細表 <span class="req">*</span></label>
+            <input type="file" id="maxLoanPdfInput" accept=".pdf,application/pdf" onchange="onPdfSelectionChanged()">
+            <small id="maxLoanFileMeta" class="field-hint">尚未選取檔案</small>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button type="button" id="runPrecheckBtn" class="btn btn-primary" onclick="handleLocalPrecheck()">🔍
+            立即本機預檢（檢查七大規則）</button>
+          <button type="button" id="submitVerifiedBtn" class="btn btn-success" disabled
+            onclick="handleVerifiedSubmit()">🚀 確認正式送出並歸檔</button>
+        </div>
+        <p id="submitQueueBanner" class="alert alert-info" style="display: none;"></p>
+      </section>
+
+      <!-- 預檢結果與金額對照看板 -->
+      <section id="precheckResultCard" class="card" style="display: none;">
+        <div class="status-header">
+          <h2 id="precheckHeadline">預檢結果</h2>
+          <span id="precheckBadge" class="status-badge unsubmitted">檢查中</span>
+        </div>
+        <div id="ruleChecklist" class="rule-checklist"></div>
+
+        <div id="amountCompareWrap" style="display: none;">
+          <h3 class="sub-heading">三份單據金額對照明細</h3>
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>項目</th>
+                  <th>臺銀對保單</th>
+                  <th>登錄確認單</th>
+                  <th>可貸金額明細表</th>
+                </tr>
+              </thead>
+              <tbody id="amountCompareBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 正式送出成功卡片 -->
+      <section id="finalSuccessCard" class="card success-card" style="display: none;">
+        <h2>✅ 就學貸款資料已正式送出並複驗通過！</h2>
+        <p id="finalSuccessDetail" class="success-detail"></p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>南臺科技大學 學務處課外活動組 版權所有 © 2026</p>
+      <p>方案 A：本機即時預檢攔錯・通過後直傳校內 NAS 複驗僅歸檔臺銀對保單</p>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 引入同源本機 PDF.js（含繁體中文 cmaps/）與解析核心模組 -->
+  <script src="vendor/pdfjs/pdf.min.js"></script>
+  <script src="pdfjs_parser.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>
