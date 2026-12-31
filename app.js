@@ -6,7 +6,7 @@
  *    1. Google Identity Services 限定 @stust.edu.tw 網域登入與「系統開關」自動檢查。
  *    2. 瀏覽器本地呼叫 LoanPdfParser（PDF.js + 繁體中文 CMap）即時解析 3 份 PDF 與七大規則：
  *       - 不通過：當場詳列錯誤原因，並僅送 ~1 KB 純文字失敗摘要給 GAS 寫入「審查結果」分頁。
- *       - 全通過：始開放「確認正式送出」，向 GAS 領 5 分鐘 HMAC 票證後一次直傳 NAS 複驗。
+ *       - 全通過：自動向 GAS 領 5 分鐘 HMAC 票證後一次直傳 NAS 複驗並歸檔。
  *    3. 高併發防錯：送出鈕防連點、Idempotency-Key、遇 NAS HTTP 429 採指數退避＋隨機抖動自動重試。
  *    4. 全程純 DOM API（createElement + textContent），零 .innerHTML 賦值防 XSS。
  * ==============================================================================
@@ -54,7 +54,6 @@ let currentValidSem = "";
 let isSystemOpen = true;
 let isLockedApproved = false;
 let googleInitDone = false;
-let precheckPassedSnapshot = null; // 儲存通過預檢之當次檔案與表單快照（選檔或欄位變更即作廢）
 let isSubmitting = false;
 let toastTimer = null;
 
@@ -321,6 +320,10 @@ async function loadStudentStatus() {
     if (lp.id_card && !document.getElementById("idCard").value) {
       document.getElementById("idCard").value = lp.id_card;
     }
+    // 自動帶入先前填寫之行動電話（避免重複輸入）
+    if (lp.phone && !document.getElementById("phone").value) {
+      document.getElementById("phone").value = lp.phone;
+    }
 
     isLockedApproved = Boolean(data.is_locked);
     renderLatestStatus(data.current_term_result);
@@ -375,9 +378,6 @@ function applyLockState(locked) {
   document.getElementById("lockedBanner").style.display = locked ? "block" : "none";
   const els = document.querySelectorAll("#loanForm input:not(#studentId), #loanForm select, #bankPdfInput, #confirmPdfInput, #maxLoanPdfInput, #runPrecheckBtn");
   els.forEach((el) => { el.disabled = locked; });
-  if (locked) {
-    document.getElementById("submitVerifiedBtn").disabled = true;
-  }
 }
 
 
@@ -397,14 +397,13 @@ function signOut() {
   currentEmail = "";
   currentAccount = "";
   isLockedApproved = false;
-  precheckPassedSnapshot = null;
   document.getElementById("loanForm").reset();
   document.getElementById("bankPdfInput").value = "";
   document.getElementById("confirmPdfInput").value = "";
   document.getElementById("maxLoanPdfInput").value = "";
   document.getElementById("precheckResultCard").style.display = "none";
   document.getElementById("finalSuccessCard").style.display = "none";
-  document.getElementById("submitVerifiedBtn").disabled = true;
+  document.getElementById("submitQueueBanner").style.display = "none";
   document.getElementById("appSection").style.display = "none";
   if (isSystemOpen) {
     document.getElementById("loginSection").style.display = "block";
@@ -438,16 +437,15 @@ function toggleIdCardVisibility() {
 
 /**
  * 函式名稱：onPdfSelectionChanged
- * 用途說明：當學生更換任一份 PDF 檔案時，立即作廢前次預檢結果並鎖住「正式送出」按鈕，確保送出檔案與預檢一致。
+ * 用途說明：當學生更換任一份 PDF 檔案時，即時更新檔名與大小提示並隱藏前次成功或排隊訊息。
  * 參數 (Parameters)：
  *    無
  * 回傳值 (Returns)：
  *    @returns {void}
  */
 function onPdfSelectionChanged() {
-  precheckPassedSnapshot = null;
-  document.getElementById("submitVerifiedBtn").disabled = true;
   document.getElementById("finalSuccessCard").style.display = "none";
+  document.getElementById("submitQueueBanner").style.display = "none";
   const pairs = [
     ["bankPdfInput", "bankFileMeta"],
     ["confirmPdfInput", "confirmFileMeta"],
@@ -486,13 +484,14 @@ async function readFileAsUint8Array(file) {
  * 用途說明：
  *    方案 A 核心：於瀏覽器本地端執行 PDF.js 解密、浮水印/核章防偽與七大規則檢查。
  *    - 若不通過：立即紅字顯示逐條錯誤，並於背景僅傳送 ~1 KB 純文字摘要給 GAS 記錄供承辦人追蹤（不傳 PDF）。
- *    - 若全數通過：解鎖「確認正式送出並歸檔」按鈕並保存快照。
+ *    - 若全數通過：立即自動呼叫 submitVerifiedFiles() 向 GAS 領票並直傳 NAS 複驗歸檔。
  * 參數 (Parameters)：
  *    無
  * 回傳值 (Returns)：
  *    @returns {Promise<void>}
  */
 async function handleLocalPrecheck() {
+  if (isSubmitting) return;
   if (isLockedApproved) {
     showToast("本學期已審查通過並鎖定。", "info");
     return;
@@ -530,11 +529,11 @@ async function handleLocalPrecheck() {
   }
 
   const btn = document.getElementById("runPrecheckBtn");
-  const submitBtn = document.getElementById("submitVerifiedBtn");
+  isSubmitting = true;
   btn.disabled = true;
   btn.textContent = "本機解析檢查中...";
-  submitBtn.disabled = true;
-  precheckPassedSnapshot = null;
+  document.getElementById("finalSuccessCard").style.display = "none";
+  document.getElementById("submitQueueBanner").style.display = "none";
 
   try {
     const [bBytes, cBytes, mBytes] = await Promise.all([
@@ -579,19 +578,16 @@ async function handleLocalPrecheck() {
       return;
     }
 
-    precheckPassedSnapshot = {
-      formData: formData,
-      bankFile: bankFile,
-      confirmFile: confirmFile,
-      maxFile: maxFile
-    };
-    submitBtn.disabled = false;
-    showToast("七大規則本機預檢全數通過！請點擊「確認正式送出並歸檔」。", "success");
+    // 七大規則全數通過後，直接自動領票並直傳 NAS 複驗歸檔
+    showToast("七大規則本機預檢通過，正自動送出並歸檔...", "info");
+    btn.textContent = "預檢通過，自動上傳並複驗歸檔中...";
+    await submitVerifiedFiles(formData, bankFile, confirmFile, maxFile);
   } catch (err) {
     showToast("本機解析異常：" + err.message, "error");
   } finally {
+    isSubmitting = false;
     btn.disabled = isLockedApproved;
-    btn.textContent = "🔍 立即本機預檢（檢查七大規則）";
+    btn.textContent = "🔍 立即本機預檢並自動送出";
   }
 }
 
@@ -614,6 +610,7 @@ function reportPrecheckFailureToGas(formData, errors, watermarkNote) {
     student_class: formData.class,
     student_name: formData.name,
     id_card: formData.id_card,
+    phone: formData.phone,
     errors: errors,
     watermark_note: watermarkNote || ""
   }).catch(function () {
@@ -752,35 +749,29 @@ function sleepMs(ms) {
 
 
 /**
- * 函式名稱：handleVerifiedSubmit
+ * 函式名稱：submitVerifiedFiles
  * 用途說明：
- *    當本地預檢全數通過後，執行兩段式正式送件：
+ *    當本地預檢全數通過後，由 handleLocalPrecheck() 自動觸發兩段式正式送件：
  *    1. 向 GAS 申請 5 分鐘效期之 HMAC-SHA256 上傳票證。
  *    2. 以 multipart/form-data 一次送出 3 份 PDF 至 NAS /api/submit_loan_verified 複驗與歸檔。
  *    3. 若遇 HTTP 429（尖峰併發額滿），自動採用指數退避＋隨機抖動重試最多 3 次。
  * 參數 (Parameters)：
- *    無
+ *    @param {{system: string, class: string, student_id: string, name: string, id_card: string, phone: string}} formData - 本次預檢通過之基本資料物件。
+ *    @param {File} bankFile - 臺銀對保單 PDF 檔案物件。
+ *    @param {File} confirmFile - 學校已登錄確認單 PDF 檔案物件。
+ *    @param {File} maxFile - 可貸金額明細表 PDF 檔案物件。
  * 回傳值 (Returns)：
  *    @returns {Promise<void>}
  */
-async function handleVerifiedSubmit() {
-  if (isSubmitting || isLockedApproved) return;
-  if (!precheckPassedSnapshot) {
-    showToast("請先完成本機預檢且七大規則全數通過。", "error");
-    return;
-  }
+async function submitVerifiedFiles(formData, bankFile, confirmFile, maxFile) {
+  if (isLockedApproved) return;
 
-  const submitBtn = document.getElementById("submitVerifiedBtn");
   const queueBanner = document.getElementById("submitQueueBanner");
-  const snap = precheckPassedSnapshot;
-  isSubmitting = true;
-  submitBtn.disabled = true;
-  submitBtn.textContent = "驗證並上傳 NAS 中...";
   queueBanner.style.display = "none";
 
   try {
     const ticketRes = await callGasPost("issue_loan_upload_ticket", {
-      student_name: snap.formData.name
+      student_name: formData.name
     });
 
     const idempotencyKey = currentAccount + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
@@ -791,14 +782,14 @@ async function handleVerifiedSubmit() {
       const fd = new FormData();
       fd.append("ticket_b64", ticketRes.ticket_b64);
       fd.append("signature", ticketRes.signature);
-      fd.append("system", snap.formData.system);
-      fd.append("student_class", snap.formData.class);
-      fd.append("student_name", snap.formData.name);
-      fd.append("id_card", snap.formData.id_card);
-      fd.append("phone", snap.formData.phone);
-      fd.append("bank_pdf", snap.bankFile);
-      fd.append("confirm_pdf", snap.confirmFile);
-      fd.append("max_loan_pdf", snap.maxFile);
+      fd.append("system", formData.system);
+      fd.append("student_class", formData.class);
+      fd.append("student_name", formData.name);
+      fd.append("id_card", formData.id_card);
+      fd.append("phone", formData.phone);
+      fd.append("bank_pdf", bankFile);
+      fd.append("confirm_pdf", confirmFile);
+      fd.append("max_loan_pdf", maxFile);
 
       const res = await fetch(NAS_SUBMIT_URL, {
         method: "POST",
@@ -831,19 +822,14 @@ async function handleVerifiedSubmit() {
       "審核序號：" + (finalJson.serial_no || "已完成歸檔") + "\n" +
       "歸檔學期：" + (finalJson.semester_folder || "-") + "\n" +
       "歸檔檔案：" + (finalJson.saved_filename || "臺銀對保單") + "\n" +
-      "統一班級：" + (finalJson.unified_class || snap.formData.class) + "\n\n" +
+      "統一班級：" + (finalJson.unified_class || formData.class) + "\n\n" +
       (finalJson.message || "各項文件金額與身分資料核對無誤，後續如有問題會發 E-Mail 通知，請勿重複繳交紙本。");
     successCard.style.display = "block";
     showToast("就學貸款資料已正式複驗通過並歸檔！", "success");
-    precheckPassedSnapshot = null;
     await loadStudentStatus();
   } catch (err) {
     queueBanner.style.display = "none";
     showToast("送出失敗：" + err.message, "error");
-    submitBtn.disabled = !precheckPassedSnapshot || isLockedApproved;
-  } finally {
-    isSubmitting = false;
-    submitBtn.textContent = "🚀 確認正式送出並歸檔";
   }
 }
 
@@ -866,15 +852,7 @@ function showToast(msg, type) {
 }
 
 
-// 基本資料任一欄變動時亦作廢前次預檢快照，避免預檢後修改欄位卻直接送出
+// 頁面載入完成後立即檢查系統開放狀態
 window.addEventListener("DOMContentLoaded", () => {
   checkSystemSwitchStatus();
-  document.querySelectorAll("#loanForm input, #loanForm select").forEach((el) => {
-    el.addEventListener("input", () => {
-      if (precheckPassedSnapshot) {
-        precheckPassedSnapshot = null;
-        document.getElementById("submitVerifiedBtn").disabled = true;
-      }
-    });
-  });
 });

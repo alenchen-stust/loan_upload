@@ -7,7 +7,7 @@
   1. 僅開放南臺科技大學 @stust.edu.tw Google 帳號登入。
   2. 學生於瀏覽器本地以 PDF.js 瞬間完成解密、防偽浮水印/核章與七大規則預檢（零大檔無效傳輸）。
   3. 預檢未通過時：當場紅字詳列原因，僅回報 ~1 KB 純文字失敗摘要至 Google Sheets 供追蹤。
-  4. 七大規則全數通過後：始開放「確認正式送出」，向 GAS 領票後一次直傳 NAS 複驗，
+  4. 七大規則全數通過後：自動向 GAS 領票並一次直傳 NAS 複驗，
      通過僅原子歸檔「臺銀對保單」並單次寫回 Google Sheets 4 個分頁。
 ================================================================================
 -->
@@ -51,7 +51,8 @@
       <h2>🔐 請先登入南臺 Google 帳號</h2>
       <p id="openPeriodBanner" class="open-period-banner" style="display: none;"></p>
       <p class="login-desc">
-        請使用南臺Google帳號 <strong>@stust.edu.tw</strong> 帳號登入。本系統會先在<strong>您的瀏覽器本機</strong>檢查三份PDF是否符合審查規則，確認完全無誤後才會上傳，大幅縮短等待時間。
+        請使用南臺Google帳號 <strong>@stust.edu.tw</strong>
+        帳號登入。本系統會先在<strong>您的瀏覽器本機</strong>檢查三份PDF是否符合審查規則，確認完全無誤後才會上傳，大幅縮短等待時間。
       </p>
       <div id="googleBtnContainer" class="google-btn-wrap"></div>
       <p class="login-hint">※ 如無法登入，請確認瀏覽器已切換至 學號@stust.edu.tw 帳號。</p>
@@ -131,10 +132,10 @@
         </form>
       </section>
 
-      <!-- 步驟 2：選取 3 份 PDF 並執行本機即時預檢 -->
+      <!-- 步驟 2：選取 3 份 PDF 並執行本機即時預檢與自動送出 -->
       <section class="card">
         <div class="section-title-row">
-          <h2>步驟二：選取 3 份 PDF 檔案並執行本機預檢</h2>
+          <h2>步驟二：選取 3 份 PDF 檔案並執行本機預檢與自動送出</h2>
           <span class="hint-tag">單檔上限 10 MB</span>
         </div>
 
@@ -158,9 +159,7 @@
 
         <div class="action-row">
           <button type="button" id="runPrecheckBtn" class="btn btn-primary" onclick="handleLocalPrecheck()">🔍
-            立即本機預檢</button>
-          <button type="button" id="submitVerifiedBtn" class="btn btn-success" disabled
-            onclick="handleVerifiedSubmit()">🚀 確認正式送出並歸檔</button>
+            立即本機預檢並自動送出</button>
         </div>
         <p id="submitQueueBanner" class="alert alert-info" style="display: none;"></p>
       </section>
