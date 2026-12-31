@@ -31,7 +31,7 @@
     <header class="header">
       <div class="brand-badge">南臺科技大學 學務處課外活動組</div>
       <h1>就學貸款 PDF 線上預檢與送件系統</h1>
-      <p class="subtitle">本機即時檢查七大規則・限 <code>@stust.edu.tw</code> 帳號登入・通過後僅歸檔臺銀對保單</p>
+      <p class="subtitle">本機即時檢查就學貸款PDF文件・僅限南臺Google帳號<code>@stust.edu.tw</code>登入・通過後才會歸檔</p>
     </header>
 
     <!-- ==================== 系統關閉提示畫面 ==================== -->
@@ -51,10 +51,10 @@
       <h2>🔐 請先登入南臺 Google 帳號</h2>
       <p id="openPeriodBanner" class="open-period-banner" style="display: none;"></p>
       <p class="login-desc">
-        請使用 <strong>@stust.edu.tw</strong> 學校帳號登入。本系統會先在<strong>您的瀏覽器本機</strong>檢查 3 份 PDF
-        是否符合七大審查規則，確認完全無誤後才會上傳，大幅縮短等待時間。
+        請使用南臺Google帳號 <strong>@stust.edu.tw</strong> 帳號登入。本系統會先在<strong>您的瀏覽器本機</strong>檢查三份PDF是否符合審查規則，確認完全無誤後才會上傳，大幅縮短等待時間。
       </p>
       <div id="googleBtnContainer" class="google-btn-wrap"></div>
+      <p class="login-hint">※ 如無法登入，請確認瀏覽器已切換至 學號@stust.edu.tw 帳號。</p>
       <p class="login-hint">※ 舊版 Google 表單仍保留作為備援管道；如網頁遇異常可依學校公告改用備援表單。</p>
       <div id="loginErrorBox" class="alert alert-danger" style="display: none;"></div>
     </section>
@@ -121,7 +121,7 @@
                 <button type="button" class="btn-toggle-eye" onclick="toggleIdCardVisibility()"
                   aria-label="切換顯示身分證號">顯示</button>
               </div>
-              <small class="field-hint">解密臺銀對保單及身分核對，請注意不要填錯。</small>
+              <small class="field-hint">解密臺銀對保單及身分核對用，請注意不要填錯。</small>
             </div>
             <div class="form-group">
               <label for="phone">行動電話 <span class="req">*</span></label>
@@ -158,7 +158,7 @@
 
         <div class="action-row">
           <button type="button" id="runPrecheckBtn" class="btn btn-primary" onclick="handleLocalPrecheck()">🔍
-            立即本機預檢（檢查七大規則）</button>
+            立即本機預檢</button>
           <button type="button" id="submitVerifiedBtn" class="btn btn-success" disabled
             onclick="handleVerifiedSubmit()">🚀 確認正式送出並歸檔</button>
         </div>
@@ -200,7 +200,7 @@
 
     <footer class="footer">
       <p>南臺科技大學 學務處課外活動組 版權所有 © 2026</p>
-      <p>方案 A：本機即時預檢攔錯・通過後直傳校內 NAS 複驗僅歸檔臺銀對保單</p>
+      <p>如有疑義請洽 L101 辦公室或就學貸款專區</p>
     </footer>
   </div>
 

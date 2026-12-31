@@ -317,6 +317,10 @@ async function loadStudentStatus() {
     } else if (data.google_name && !document.getElementById("studentName").value) {
       document.getElementById("studentName").value = data.google_name;
     }
+    // 自動帶入先前填寫且驗證通過之本人身分證號（避免重複輸入）
+    if (lp.id_card && !document.getElementById("idCard").value) {
+      document.getElementById("idCard").value = lp.id_card;
+    }
 
     isLockedApproved = Boolean(data.is_locked);
     renderLatestStatus(data.current_term_result);
@@ -545,6 +549,7 @@ async function handleLocalPrecheck() {
       window.LoanPdfParser.parseLoanPdfBuffer(window.pdfjsLib, mBytes, "可貸金額明細表", formData.id_card, PDFJS_LOAD_OPTIONS)
     ]);
 
+    const wmNote = resBank.watermark_note || "";
     const parseErrors = [];
     if (resBank.status !== "ok") parseErrors.push("【臺銀對保單】" + resBank.error);
     if (resConfirm.status !== "ok") parseErrors.push("【登錄確認單】" + resConfirm.error);
@@ -552,7 +557,7 @@ async function handleLocalPrecheck() {
 
     if (parseErrors.length > 0) {
       renderPrecheckFailure(parseErrors, null, resBank, resConfirm, resMax);
-      reportPrecheckFailureToGas(formData, parseErrors);
+      reportPrecheckFailureToGas(formData, parseErrors, wmNote);
       showToast("本機預檢未通過，請依紅字提示更換正確檔案（本次未上傳 PDF）。", "error");
       return;
     }
@@ -569,7 +574,7 @@ async function handleLocalPrecheck() {
     renderPrecheckResult(ruleRes, resBank.extracted_data, resConfirm.extracted_data, resMax.extracted_data);
 
     if (!ruleRes.isPassed) {
-      reportPrecheckFailureToGas(formData, ruleRes.errors);
+      reportPrecheckFailureToGas(formData, ruleRes.errors, wmNote);
       showToast("本機預檢攔截 " + ruleRes.errors.length + " 項不符，請修正後再重新預檢。", "error");
       return;
     }
@@ -599,16 +604,18 @@ async function handleLocalPrecheck() {
  * 參數 (Parameters)：
  *    @param {Object} formData - 基本資料物件。
  *    @param {Array<string>} errors - 錯誤訊息陣列。
+ *    @param {string} [watermarkNote=""] - 浮水印介於 7~9 次時需於 Google Sheets 標註之提醒字串。
  * 回傳值 (Returns)：
  *    @returns {void}
  */
-function reportPrecheckFailureToGas(formData, errors) {
+function reportPrecheckFailureToGas(formData, errors, watermarkNote) {
   callGasPost("log_client_precheck_failure", {
     system: formData.system,
     student_class: formData.class,
     student_name: formData.name,
     id_card: formData.id_card,
-    errors: errors
+    errors: errors,
+    watermark_note: watermarkNote || ""
   }).catch(function () {
     // 失敗紀錄屬輔助追蹤，若網路抖動不中斷學生修正體驗
   });

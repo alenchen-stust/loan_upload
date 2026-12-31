@@ -322,19 +322,41 @@
 
       const watermarkCount = (fullText.match(/臺灣銀行股份有限公司就學貸款/g) || []).length;
       const extracted = extractFieldsFromText(fullText, docType);
+      let watermarkNote = "";
 
       // 單據特徵與防偽檢核（與後端 app.py 完全同步）
       if (docType === "臺銀對保單") {
-        if (watermarkCount < 10) {
+        // 防偽浮水印分級規則：
+        // - 0 次：直接拒絕，且不顯示「（防偽浮水印數量不足：0 < 10）」備註
+        // - 1~6 次：直接拒絕，並顯示不足數量
+        // - 7~9 次：不列錯誤、允許續行檢查，但記錄備註寫入 Google Sheet 審查結果欄
+        // - >=10 次：完全正常
+        if (watermarkCount === 0) {
           return {
             status: "error",
             doc_type: docType,
             encrypted: encrypted,
             watermark_count: watermarkCount,
+            watermark_note: "",
+            has_stamp: hasStamp,
+            extracted_data: extracted,
+            error: "非有效之臺銀對保單"
+          };
+        }
+        if (watermarkCount < 7) {
+          return {
+            status: "error",
+            doc_type: docType,
+            encrypted: encrypted,
+            watermark_count: watermarkCount,
+            watermark_note: "",
             has_stamp: hasStamp,
             extracted_data: extracted,
             error: "非有效之臺銀對保單（防偽浮水印數量不足：" + watermarkCount + " < 10）"
           };
+        }
+        if (watermarkCount < 10) {
+          watermarkNote = "（防偽浮水印數量不足：" + watermarkCount + " < 10）";
         }
         if (!hasStamp) {
           return {
@@ -342,9 +364,10 @@
             doc_type: docType,
             encrypted: encrypted,
             watermark_count: watermarkCount,
+            watermark_note: watermarkNote,
             has_stamp: hasStamp,
             extracted_data: extracted,
-            error: "臺銀對保單缺少銀行對保核章圖片"
+            error: "缺少銀行對保核章，非有效之臺銀對保單，請先完成銀行對保"
           };
         }
       } else if (docType === "已登錄確認單") {
@@ -376,6 +399,7 @@
         password_used: passwordUsed,
         page_count: pdfDoc.numPages,
         watermark_count: watermarkCount,
+        watermark_note: watermarkNote,
         has_stamp: hasStamp,
         extracted_data: extracted,
         raw_text: fullText
